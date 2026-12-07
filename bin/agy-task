@@ -21,7 +21,7 @@
 # README.md has the full list of traps: https://github.com/kanylbullen/agy-task
 set -uo pipefail
 
-VERSION=0.8.1
+VERSION=0.8.2
 
 # Settings. The environment wins, then an optional config file of KEY=VALUE
 # lines, then the defaults. The file exists so that every caller on the machine
@@ -129,6 +129,37 @@ repo_name() {
   esac
 }
 
+# git for the receipt, which runs as you and outside any sandbox after the
+# agent has had the directory. The repository is pinned to the one found before
+# the run: left to itself, git would find it through <worktree>/.git, an
+# ordinary file the agent can rewrite to point at a git directory of its own,
+# whose config (core.fsmonitor, hooks) git would then run. Measured 2026-12-07
+# with a fake agent: that ran a command as you even with -S.
+pin_dir="" pin_top=""
+rgit() {
+  GIT_DIR=$pin_dir GIT_WORK_TREE=$pin_top \
+    git -c core.fsmonitor=false -c core.hooksPath=/dev/null "$@"
+}
+
+# A fingerprint of the git metadata the receipt depends on: what <top>/.git
+# is (and says, if it is a file), and the config, commondir, attributes and
+# hooks of the pinned and the shared git directory. If the agent changed any of
+# it, nothing is run through git after the run.
+git_meta() (
+  if [ -L "$pin_top/.git" ]; then printf 'link %s\n' "$(readlink -- "$pin_top/.git")"
+  elif [ -f "$pin_top/.git" ]; then printf 'file '; cat -- "$pin_top/.git"
+  elif [ -d "$pin_top/.git" ]; then echo dir
+  else echo none
+  fi
+  for d in "$pin_dir" "$git_common"; do
+    [ -n "$d" ] || continue
+    for f in config config.worktree commondir gitdir info/attributes; do
+      if [ -e "$d/$f" ] || [ -L "$d/$f" ]; then printf '%s ' "$f"; cksum <"$d/$f" 2>&1; fi
+    done
+    [ -d "$d/hooks" ] && find "$d/hooks" -type f -exec cksum {} + 2>&1 | LC_ALL=C sort
+  done
+) 
+
 # A hash of the whole working tree, untracked files included and ignored ones
 # not, taken through a scratch copy of the index so the real one is never
 # touched. Comparing `git status` output instead misses a second edit to a file
@@ -136,11 +167,11 @@ repo_name() {
 # Prints nothing when it cannot tell; the caller treats that as a change.
 tree_state() (
   cd -- "$1" || exit 1
-  idx=$(git rev-parse --git-path index) || exit 1
+  idx=$(rgit rev-parse --git-path index) || exit 1
   tmp=$(mktemp "${TMPDIR:-/tmp}/agy-task-index.XXXXXX") || exit 1
   trap 'rm -f -- "$tmp"' EXIT
   cp -- "$idx" "$tmp" 2>/dev/null || rm -f -- "$tmp"
-  GIT_INDEX_FILE=$tmp git add -A >/dev/null 2>&1 && GIT_INDEX_FILE=$tmp git write-tree
+  GIT_INDEX_FILE=$tmp rgit add -A >/dev/null 2>&1 && GIT_INDEX_FILE=$tmp rgit write-tree
 )
 
 # Refresh the cached `agy models` list (id<TAB>label) when it is missing, older
@@ -311,7 +342,7 @@ Output: the answer and the git receipt on stdout; the full JSON and the prompt i
 $AGY_TASK_HOME/<run>/ (default ${XDG_CACHE_HOME:-~/.cache}/agy-task).
 Exit codes: 0 ok · 2 bad invocation, setup failure or no quota left, the agent never ran · 3 agy error or no JSON
             4 something was denied or missing · 5 empty answer · 6 a read task changed files
-            7 wrong working directory · 124 time limit
+            7 wrong working directory · 8 the agent changed git metadata · 124 time limit
 
 Settings: AGY_TASK_MODEL, AGY_TASK_BUDGET, AGY_TASK_WORKTREES (default ~/worktrees),
           AGY_TASK_HOME (default ${XDG_CACHE_HOME:-~/.cache}/agy-task),
@@ -601,7 +632,14 @@ if [ -n "$repo" ]; then
 elif [ $is_git = 1 ]; then
   base_sha=$(git -C "$dir" rev-parse -q --verify HEAD 2>/dev/null || true)
 fi
-[ $is_git = 1 ] && before=$(tree_state "$dir")
+meta_before=""
+if [ $is_git = 1 ]; then
+  pin_dir=$(git -C "$dir" rev-parse --absolute-git-dir 2>/dev/null) &&
+    pin_top=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null) &&
+    [ -n "$pin_dir" ] && [ -n "$pin_top" ] || die "cannot find the git directory of $dir"
+  meta_before=$(git_meta)
+  before=$(tree_state "$dir")
+fi
 
 # --- permissions and prompt -----------------------------------------------------
 # **agy runs a read task's commands in a terminal sandbox that mounts only the
@@ -657,7 +695,14 @@ args=(-p "$full" --output-format json --model "$model" --print-timeout "${secs}s
 # --- run --------------------------------------------------------------------------
 echo "agy-task: $name · $model (pot $pot$budget_note$quota_note) · $([ $write = 1 ] && echo write || echo read)$([ $write = 1 ] && [ $sandbox = 1 ] && echo ', sandboxed') · project $project$([ $live = 1 ] && echo ' · live on antigravity.google.com') · $dir" >&2
 started=$(date +%s)
-(cd "$dir" && timeout -k 30 $((secs + 120)) agy "${args[@]}") \
+# core.fsmonitor=false for the agent's own git commands too (git 2.31 reads
+# GIT_CONFIG_COUNT), so a default `git status` does not run one it planted.
+# Not a boundary: it may not reach agy's sandbox, and other git config can
+# still run commands. Without -S a write task's commands are not contained.
+gitenv=()
+[ -z "${GIT_CONFIG_COUNT:-}" ] &&
+  gitenv=(GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.fsmonitor GIT_CONFIG_VALUE_0=false)
+(cd "$dir" && env "${gitenv[@]}" timeout -k 30 $((secs + 120)) agy "${args[@]}") \
   >"$logdir/stdout" 2>"$logdir/stderr" </dev/null
 rc=$? elapsed=$(($(date +%s) - started))
 
@@ -681,16 +726,21 @@ missing=$(grep -oE '^[*_ ]*MISSING COMMAND:.*' <<<"$response" | sed -E 's/^[*_ ]
 wrong_cwd=$(grep -oE '^[*_ ]*WRONG WORKING DIRECTORY:.*' <<<"$response" | head -n 1 | sed -E 's/^[*_ ]*WRONG WORKING DIRECTORY:[*_ ]*//')
 
 # --- the git receipt -------------------------------------------------------------
-changed=0 receipt=""
-if [ $is_git = 1 ]; then
-  head_now=$(git -C "$dir" rev-parse -q --verify HEAD 2>/dev/null || true)
+changed=0 receipt="" meta_changed=0
+if [ $is_git = 1 ] && [ "$(git_meta)" != "$meta_before" ]; then
+  changed=1 meta_changed=1
+  receipt="the agent changed the git metadata (the .git file, a git config, commondir, info/attributes or hooks)."$'\n'
+  receipt+="Nothing in $dir was run through git after the run. Inspect it by hand, and do not run git there:"$'\n'
+  receipt+="the changed metadata may make git run commands of the agent's choosing."$'\n'
+elif [ $is_git = 1 ]; then
+  head_now=$(rgit rev-parse -q --verify HEAD 2>/dev/null || true)
   after=$(tree_state "$dir")
   if [ "$head_now" != "$base_sha" ]; then
     changed=1
     if [ -n "$base_sha" ]; then
-      receipt+="commits since ${base_sha:0:10}:"$'\n'"$(git -C "$dir" log --oneline "$base_sha..HEAD")"$'\n'
+      receipt+="commits since ${base_sha:0:10}:"$'\n'"$(rgit log --oneline "$base_sha..HEAD")"$'\n'
     else
-      receipt+="commits (the repository had none before):"$'\n'"$(git -C "$dir" log --oneline)"$'\n'
+      receipt+="commits (the repository had none before):"$'\n'"$(rgit log --oneline)"$'\n'
     fi
   fi
   if [ -z "$before" ] || [ -z "$after" ]; then
@@ -700,7 +750,7 @@ if [ $is_git = 1 ]; then
   elif [ "$after" != "$before" ]; then
     changed=1
     # Tree to tree: only what changed during the run, not edits that were there before it.
-    receipt+="files changed during the run:"$'\n'"$(git -C "$dir" diff --stat "$before" "$after")"$'\n'
+    receipt+="files changed during the run:"$'\n'"$(rgit diff --no-ext-diff --no-textconv --stat "$before" "$after")"$'\n'
   fi
   [ $changed = 0 ] && receipt="no changes"$'\n'
 else
@@ -721,7 +771,11 @@ elif [ -n "$branch" ]; then
   where+="  (branch $branch)"
 fi
 cleanup=""
-if [ -n "$branch" ]; then
+if [ $meta_changed = 1 ] && [ $wt = 1 ]; then
+  # `git worktree remove` would look inside the tree; delete it and let git forget it.
+  printf -v cleanup 'rm -rf -- %q && git -C %q worktree prune' "$dir" "$repo"
+  [ -n "$branch" ] && printf -v cleanup '%s && git -C %q branch -D %q' "$cleanup" "$repo" "$branch"
+elif [ -n "$branch" ]; then
   printf -v cleanup 'git -C %q worktree remove %q && git -C %q branch -D %q' "$repo" "$dir" "$repo" "$branch"
 elif [ $wt = 1 ] && [ -d "$dir" ]; then
   printf -v cleanup 'git -C %q worktree remove --force %q' "$repo" "$dir"
@@ -740,6 +794,7 @@ elif [ $rc = 137 ]; then
 elif [ -z "$json" ]; then code=3 why="no JSON answer from agy (exit $rc, see stderr)"
 elif [ "$status" != SUCCESS ]; then code=3 why="agy answered status=$status${agy_error:+: $agy_error}"
 elif [ -n "$wrong_cwd" ]; then code=7 why="the agent ran in $wrong_cwd, not in $dir — start a new conversation (without -c) and check $wrong_cwd"
+elif [ $meta_changed = 1 ]; then code=8 why="the agent changed the git metadata in $dir — nothing was run through git there; inspect it by hand"
 elif [ $write = 0 ] && [ $changed = 1 ]; then code=6 why="the read task changed files in $dir"
 elif [ -n "$denied" ]; then code=4 why="denied: $denied — the answer may be incomplete"
 elif [ -z "${response//[[:space:]]/}" ]; then code=5 why="empty answer despite status SUCCESS"

@@ -59,7 +59,7 @@ check.
 **The agent stays in its lane, within limits.** Every task gets a fresh worktree at the ref you
 name. Shell commands are denied unless you allowed them by prefix, and that includes `git commit`
 and `git push`. A read task denies every file write and runs in agy's terminal sandbox, and the
-commands it may run by default can neither write a file nor start a program. A write task's
+commands it may run by default cannot write a file. A write task's
 commands run outside that sandbox, with the whole filesystem and the network, and the git receipt
 covers the worktree only ([trap 12](#twelve-things-agy--p-will-not-tell-you)).
 
@@ -198,6 +198,7 @@ Exit code `0` is the only finished outcome:
 | 5 | empty answer despite `"status":"SUCCESS"` |
 | 6 | a read task changed files (the worktree is kept) |
 | 7 | the agent was not in the worktree |
+| 8 | the agent changed the git metadata (`.git` file, git config, hooks); nothing was run through git afterwards. Inspect the directory without running git in it |
 | 124 | time limit; any answer is partial |
 
 ## The workflow, stop by stop
@@ -212,8 +213,8 @@ The map at the top is also how agy-task is built.
    `agy/NAME`. A read task gets a detached worktree that is removed afterwards. `-C DIR` runs in a
    directory as it is. Then the permissions are locked down: read tasks deny every file write, and
    shell commands are denied unless they start with a prefix you allowed with `-a`, plus a few
-   defaults that can neither write a file nor start a program (`pwd`, `ls`, `wc`, `grep`,
-   `git status`). A read task's commands run in agy's sandbox, which gets read-only access to the
+   defaults that cannot write a file (`pwd`, `ls`, `wc`, `grep`, `git status`; `git status`
+   honours the repository's git config, see step 4). A read task's commands run in agy's sandbox, which gets read-only access to the
    repository's git directory so that git works inside the worktree. A short preamble tells
    the agent where it is, what it may run, and to write `MISSING COMMAND: …` instead of inventing
    output for a command it was not allowed to run.
@@ -221,7 +222,13 @@ The map at the top is also how agy-task is built.
    followed live on antigravity.google.com, filed under a project named after the repository.
 4. **Check.** agy-task hashes the whole working tree before and after the run, untracked files
    included, and prints the commits and files that changed in between, beside the agent's answer.
-   The exit code is non-zero whenever something was denied, missing or wrong.
+   The exit code is non-zero whenever something was denied, missing or wrong. These git commands
+   run as you and outside any sandbox, so they are pinned to the git directory found before the
+   run, with `core.fsmonitor` and hooks off. If the agent changed the git metadata itself (the
+   worktree's `.git` file, a git config, `commondir`, `info/attributes` or a hook), nothing is run
+   through git afterwards and the exit code is 8: such a change can make git run commands of the
+   agent's choosing, and an agent with only file writes could otherwise get one run as you, even
+   with `-S`.
 5. **Commit.** The agent commits nothing. Claude, or you, reads the diff and commits it. Each run
    is also logged to a ledger, so `agy-task -u 7` shows what the week cost per model.
 
@@ -497,10 +504,10 @@ git -C REPO worktree remove ~/worktrees/agy-NAME && git -C REPO branch -D agy/NA
 agent's attempts are denied. Add `-a "git commit"` if you want the agent to commit.
 
 **Can a read task change my files?** Every file write is denied, its commands run in agy's
-sandbox, and none of the default commands can write a file or start a program. A command you add
+sandbox, and none of the default commands can write a file. A command you add
 with `-a` may: a test runner runs the repository's own code. If the worktree changes anyway, the
 receipt shows it, the exit code is 6 and the worktree is kept for you to inspect. A change outside
-the worktree does not show up there.
+the worktree does not show up there. A change to the git metadata gives exit code 8 instead.
 
 **Which model should I use?** Hydrogen, the default, for nearly everything. Switch with `-m`,
 using a short name such as `argon` or `flash-high`, or any id from `agy models`. Argon is for a

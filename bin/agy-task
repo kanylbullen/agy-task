@@ -476,9 +476,11 @@ case ${BASH_REMATCH[2]} in
   *) secs=$((10#${BASH_REMATCH[1]})) ;;
 esac
 
-for c in agy jq git flock timeout; do
+for c in jq git flock timeout; do
   command -v "$c" >/dev/null || die "$c is not on PATH"
 done
+command -v agy >/dev/null || die "agy is not on PATH. Install it with: curl -fsSL https://antigravity.google/cli/install.sh | bash
+then run agy once, interactively, to sign in with Google"
 mkdir -p "$LOG_ROOT" || die "cannot create $LOG_ROOT"
 
 preflight
@@ -735,6 +737,9 @@ code=0 why=""
 # the limit is something else killing agy, such as the kernel's OOM killer.
 if [ $rc = 124 ] || { [ $rc = 137 ] && [ $elapsed -ge $secs ]; } || [[ $agy_error == *"print timeout"* ]]; then
   code=124 why="hit the time limit of $tmo (any answer is partial)"
+  # agy -p waits without a word for a Google sign-in that never comes.
+  [ -z "${response//[[:space:]]/}" ] &&
+    echo "agy-task: no output at all; agy may be waiting for a Google sign-in. Run agy once, interactively, to sign in." >&2
 elif [ $rc = 137 ]; then
   code=3 why="agy was killed after ${elapsed}s, before the time limit (out of memory?)"
 elif [ -z "$json" ]; then code=3 why="no JSON answer from agy (exit $rc, see stderr)"

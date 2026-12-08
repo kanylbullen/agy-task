@@ -86,7 +86,14 @@ several agy-task runs.
 
 ## Try it in a minute
 
-You need `agy` installed and signed in.
+You need `agy` installed and signed in:
+
+```sh
+curl -fsSL https://antigravity.google/cli/install.sh | bash
+agy   # once, interactively, to sign in with Google
+```
+
+Until you have signed in, `agy -p` waits with no output until the time limit.
 
 ### From Claude Code
 
@@ -117,6 +124,17 @@ Each is a short Markdown file in [commands/](commands/).
 
 `/plugin marketplace update agy-task` fetches a newer version, and
 `/plugin uninstall agy-task@agy-task` removes it.
+
+### Troubleshooting a broken install
+
+- `Permission denied` on `bin/agy-task`, `$'\r': command not found`, or
+  `set: pipefail: invalid option name` mean the installed copy lost its executable bits or gained
+  CRLF line endings in transit (a sync tool, a zip, a Windows checkout without
+  [`.gitattributes`](.gitattributes)). The plugin's commands and skill run the scripts as
+  `bash "${CLAUDE_PLUGIN_ROOT}/bin/agy-task"`, so a missing bit alone no longer matters.
+- Fix it with `/plugin marketplace update agy-task`, or reinstall. As a stopgap, in the plugin
+  directory: `sed -i 's/\r$//' bin/*; chmod +x bin/*`
+- A stale copy shows in `.claude-plugin/plugin.json`: compare its `version` with the latest release.
 
 ### From your shell
 

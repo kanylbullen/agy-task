@@ -22,11 +22,16 @@ die() { echo "agy-review: $*" >&2; exit 2; }
 
 here=$(cd -- "$(dirname -- "$(readlink -f -- "$0")")" && pwd -P)
 if [ -n "${AGY_TASK_BIN:-}" ]; then
-  agy_task=$AGY_TASK_BIN
+  agy_task=("$AGY_TASK_BIN")
 elif [ -x "$here/agy-task" ]; then
-  agy_task=$here/agy-task # the copy beside this one, so the two always match
+  agy_task=("$here/agy-task") # the copy beside this one, so the two always match
+elif [ -f "$here/agy-task" ]; then
+  # A copy that lost its executable bit in transit (a synced plugin directory,
+  # a zip) still runs when bash is the interpreter, so do not fail on the mode.
+  agy_task=(bash "$here/agy-task")
 else
-  agy_task=$(command -v agy-task) || die "agy-task is not on PATH (or set AGY_TASK_BIN)"
+  p=$(command -v agy-task) || die "agy-task is not on PATH (or set AGY_TASK_BIN)"
+  agy_task=("$p")
 fi
 LOG_ROOT=${AGY_TASK_HOME:-${XDG_CACHE_HOME:-$HOME/.cache}/agy-task}
 [[ $LOG_ROOT == /* ]] || LOG_ROOT=$PWD/$LOG_ROOT
@@ -336,7 +341,7 @@ declare -A checked=() pot_of_model=() pot_tasks=() pot_tokens=() pot_line=()
 for t in "${tasks[@]}"; do
   m=$(model_of "$t")
   if [ -z "${checked[x$m]+set}" ]; then
-    if ! line=$("$agy_task" -E ${m:+-m "$m"} 2>"$out/check.err"); then
+    if ! line=$("${agy_task[@]}" -E ${m:+-m "$m"} 2>"$out/check.err"); then
       why=$(tail -n 1 "$out/check.err" | sed 's/^agy-task: //')
       rm -rf -- "$out"
       die "nothing was started, because a task would be refused: $why"
@@ -386,7 +391,7 @@ for l in "${lenses[@]}"; do
     printf '%s\n' "$diff_block"
   } >"$out/$l.prompt"
   mapfile -t margs < <(margs_of "$l")
-  ("$agy_task" -r "$repo" -b "$ref_sha" -n "$name-$l" -t "$tmo" ${margs[@]+"${margs[@]}"} \
+  ("${agy_task[@]}" -r "$repo" -b "$ref_sha" -n "$name-$l" -t "$tmo" ${margs[@]+"${margs[@]}"} \
      ${extra[@]+"${extra[@]}"} -f "$out/$l.prompt" >"$out/$l.out" 2>"$out/$l.err"
    echo $? >"$out/$l.rc") &
   sleep 1 # agy-task names its log directory by the second
@@ -434,7 +439,7 @@ if [ "$(wc -c <"$out/aggregate.prompt")" -gt 118000 ]; then
   echo "-- reports, prompts and receipts: $out"
   exit 3
 fi
-"$agy_task" -r "$repo" -b "$ref_sha" -n "$name-aggregate" -t "$tmo" ${margs[@]+"${margs[@]}"} \
+"${agy_task[@]}" -r "$repo" -b "$ref_sha" -n "$name-aggregate" -t "$tmo" ${margs[@]+"${margs[@]}"} \
   -f "$out/aggregate.prompt" >"$out/aggregate.out" 2>"$out/aggregate.err"
 arc=$?
 answer_of "$out/aggregate.out" >"$out/aggregate.md"

@@ -8,7 +8,7 @@ description: Offload a bounded, mechanical coding task, or a multi-lens code rev
 `agy-task` runs one task through `agy -p` in a fresh git worktree and prints git's receipt
 beside the agent's answer. The work runs on the user's Antigravity quota, not this session's.
 
-Run it as `${CLAUDE_PLUGIN_ROOT}/bin/agy-task`. `${CLAUDE_PLUGIN_ROOT}/bin/agy-task -h` lists
+Run it as `bash "${CLAUDE_PLUGIN_ROOT}/bin/agy-task"`. `bash "${CLAUDE_PLUGIN_ROOT}/bin/agy-task" -h` lists
 every option.
 
 ## When to offload
@@ -53,10 +53,10 @@ Write the first line as a summary of the task: the remote page names the convers
 
 ```sh
 # Read task: detached worktree at the remote's branch, removed afterwards
-${CLAUDE_PLUGIN_ROOT}/bin/agy-task -r /abs/path/to/repo -b origin/main -n short-name -p "<task>"
+bash "${CLAUDE_PLUGIN_ROOT}/bin/agy-task" -r /abs/path/to/repo -b origin/main -n short-name -p "<task>"
 
 # Write task: branch agy/<name> in ~/worktrees/agy-<name>, kept for review
-${CLAUDE_PLUGIN_ROOT}/bin/agy-task -r /abs/path/to/repo -b origin/main -w -a "npm test" -n short-name -p "<task>"
+bash "${CLAUDE_PLUGIN_ROOT}/bin/agy-task" -r /abs/path/to/repo -b origin/main -w -a "npm test" -n short-name -p "<task>"
 ```
 
 - `-b` is required with `-r`. Use the remote ref (`origin/main`), not a local branch, which may lag.
@@ -71,7 +71,7 @@ ${CLAUDE_PLUGIN_ROOT}/bin/agy-task -r /abs/path/to/repo -b origin/main -w -a "np
   takes the task as a single command-line argument.
 - Runs take from ten seconds to several minutes. Run anything longer than a quick read in the
   background and wait for it to finish rather than polling.
-- `${CLAUDE_PLUGIN_ROOT}/bin/agy-task -q` shows what is left of each Antigravity quota and when it
+- `bash "${CLAUDE_PLUGIN_ROOT}/bin/agy-task" -q` shows what is left of each Antigravity quota and when it
   refills, counting every client. A run on a pot whose limit is used up is refused (exit 2).
 - **Stay on the default model, Hydrogen.** Argon draws on a small weekly quota: one long write
   task can take a fifth of it. Use `-m argon` only to retry a job that has already failed on
@@ -104,7 +104,7 @@ and only if the user wants them.
 A half-done change stays in the worktree even when the run failed — check before rerunning on
 the same branch. Clean up with the command on the receipt's `clean up:` line.
 
-`${CLAUDE_PLUGIN_ROOT}/bin/agy-task -u 7` shows the last week's usage per quota pot.
+`bash "${CLAUDE_PLUGIN_ROOT}/bin/agy-task" -u 7` shows the last week's usage per quota pot.
 
 ## Reviewing code
 
@@ -113,10 +113,10 @@ aggregates them, and on a measured benchmark it found about twice as many real d
 
 ```sh
 # A pull request: the diff from the base, read in the context of the branch
-${CLAUDE_PLUGIN_ROOT}/bin/agy-review -r /abs/path/to/repo -b origin/the-branch -d origin/main -n review-pr-123
+bash "${CLAUDE_PLUGIN_ROOT}/bin/agy-review" -r /abs/path/to/repo -b origin/the-branch -d origin/main -n review-pr-123
 
 # The whole tree
-${CLAUDE_PLUGIN_ROOT}/bin/agy-review -r /abs/path/to/repo -b origin/main
+bash "${CLAUDE_PLUGIN_ROOT}/bin/agy-review" -r /abs/path/to/repo -b origin/main
 ```
 
 - It takes about five minutes; run it in the background.

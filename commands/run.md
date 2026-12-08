@@ -1,10 +1,10 @@
 ---
 description: Hand a bounded task to Antigravity with agy-task, then read the result from git
 argument-hint: "<what to do> (a question, a search, a test run or a small fix)"
-allowed-tools: Bash(agy-task:*), Read, Grep, Glob
+allowed-tools: Bash(bash "${CLAUDE_PLUGIN_ROOT}/bin/agy-task":*), Read, Grep, Glob
 ---
 
-Offload this task with `agy-task` (the plugin's `bin/` is on PATH), following the agy-task skill:
+Offload this task with `bash "${CLAUDE_PLUGIN_ROOT}/bin/agy-task"`, following the agy-task skill:
 
 $ARGUMENTS
 
